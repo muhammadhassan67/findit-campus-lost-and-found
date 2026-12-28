@@ -82,15 +82,17 @@ function verifyToken(token) {
   }
 }
 
-function attachUser(req, _res, next) {
-  const auth = req.headers.authorization || '';
-  if (auth.startsWith('Bearer ')) {
-    const decoded = verifyToken(auth.slice(7).trim());
-    if (decoded) {
-      const dbUser = queryOne('SELECT id, name, roll_no, contact_info, created_at FROM users WHERE id = ?', [decoded.id]);
-      if (dbUser) req.user = dbUser;
+async function attachUser(req, _res, next) {
+  try {
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ')) {
+      const decoded = verifyToken(auth.slice(7).trim());
+      if (decoded) {
+        const dbUser = await queryOne('SELECT id, name, roll_no, contact_info, created_at FROM users WHERE id = ?', [decoded.id]);
+        if (dbUser) req.user = dbUser;
+      }
     }
-  }
+  } catch (_) {}
   next();
 }
 
@@ -129,9 +131,9 @@ function keywordSimilarity(itemA, itemB) {
   return Math.min(0.85, (common.length / Math.max(textA.length, 1)) * 0.6 + categoryBonus);
 }
 
-function findMatchesForItem(targetItem) {
+async function findMatchesForItem(targetItem) {
   const oppositeType = targetItem.type === 'lost' ? 'found' : 'lost';
-  const candidates = queryAll(
+  const candidates = await queryAll(
     `SELECT * FROM items WHERE type = ? AND status NOT IN ('hidden', 'resolved', 'done')`,
     [oppositeType]
   );
@@ -165,37 +167,37 @@ function findMatchesForItem(targetItem) {
 }
 
 // ==================== AUTH ROUTES ====================
-app.post('/api/auth/signup', strictLimiter, (req, res) => {
+app.post('/api/auth/signup', strictLimiter, async (req, res) => {
   const { name, roll_no, contact_info, password } = req.body;
   if (!name || !roll_no || !contact_info || !password || password.length < 4) {
     return res.status(400).json({ error: 'Name, Roll No, Contact, and Password (min 4 chars) are required.' });
   }
 
   const normalizedRoll = roll_no.trim().toUpperCase();
-  const existing = queryOne('SELECT id FROM users WHERE roll_no = ?', [normalizedRoll]);
+  const existing = await queryOne('SELECT id FROM users WHERE roll_no = ?', [normalizedRoll]);
   if (existing) {
     return res.status(409).json({ error: 'An account with this Roll Number already exists. Please log in.' });
   }
 
   const passwordHash = hashPassword(password);
-  const userId = execute(
+  const userId = await execute(
     `INSERT INTO users (name, roll_no, contact_info, password_hash) VALUES (?, ?, ?, ?)`,
     [name.trim(), normalizedRoll, contact_info.trim(), passwordHash]
   );
 
-  const user = queryOne('SELECT id, name, roll_no, contact_info, created_at FROM users WHERE id = ?', [userId]);
+  const user = await queryOne('SELECT id, name, roll_no, contact_info, created_at FROM users WHERE id = ?', [userId]);
   const token = signToken(user);
   res.status(201).json({ token, user });
 });
 
-app.post('/api/auth/login', strictLimiter, (req, res) => {
+app.post('/api/auth/login', strictLimiter, async (req, res) => {
   const { roll_no, password } = req.body;
   if (!roll_no || !password) {
     return res.status(400).json({ error: 'Roll Number and Password are required.' });
   }
 
   const normalizedRoll = roll_no.trim().toUpperCase();
-  const userRow = queryOne('SELECT * FROM users WHERE roll_no = ?', [normalizedRoll]);
+  const userRow = await queryOne('SELECT * FROM users WHERE roll_no = ?', [normalizedRoll]);
   if (!userRow || !verifyPassword(password, userRow.password_hash)) {
     return res.status(401).json({ error: 'Invalid Roll Number or Password.' });
   }
@@ -215,7 +217,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', message: 'FindIt API is running' });
 });
 
-app.get('/api/items', (req, res) => {
+app.get('/api/items', async (req, res) => {
   const { type, category, search, includeHidden, mine } = req.query;
   let sql = `SELECT id, user_id, type, title, category, description, location, date_reported, image_data, contact_name, verification_question, lat, lng, status, created_at FROM items WHERE 1=1`;
   const params = [];
@@ -243,12 +245,12 @@ app.get('/api/items', (req, res) => {
   }
 
   sql += ' ORDER BY id DESC';
-  const items = queryAll(sql, params).map((r) => ({ ...r, contact_hidden: true }));
+  const items = (await queryAll(sql, params)).map((r) => ({ ...r, contact_hidden: true }));
   res.json(items);
 });
 
-app.get('/api/items/:id', (req, res) => {
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+app.get('/api/items/:id', async (req, res) => {
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
 
   const finderPin = req.headers['x-finder-pin'] || '';
@@ -256,8 +258,8 @@ app.get('/api/items/:id', (req, res) => {
   const isOwnerByAccount = Boolean(req.user && item.user_id && req.user.id === item.user_id);
   const isAuthorizedFinder = isOwnerByAccount || Boolean(finderPin && (finderPin === item.finder_pin || finderPin === ADMIN_PIN));
 
-  const matches = findMatchesForItem(item);
-  const rawClaims = queryAll('SELECT * FROM claims WHERE item_id = ? ORDER BY id DESC', [item.id]);
+  const matches = await findMatchesForItem(item);
+  const rawClaims = await queryAll('SELECT * FROM claims WHERE item_id = ? ORDER BY id DESC', [item.id]);
 
   let approvedContact = null;
   const claims = rawClaims.map((c) => {
@@ -288,7 +290,7 @@ app.get('/api/items/:id', (req, res) => {
   });
 });
 
-app.post('/api/items', strictLimiter, (req, res) => {
+app.post('/api/items', strictLimiter, async (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Please log in or sign up to post an item.' });
   }
@@ -312,7 +314,7 @@ app.post('/api/items', strictLimiter, (req, res) => {
   }
 
   const embeddingStr = embedding ? JSON.stringify(embedding) : '';
-  const newId = execute(
+  const newId = await execute(
     `INSERT INTO items (user_id, type, title, category, description, location, date_reported, image_data, embedding, contact_name, contact_info, verification_question, lat, lng)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
@@ -333,8 +335,8 @@ app.post('/api/items', strictLimiter, (req, res) => {
     ]
   );
 
-  const created = queryOne('SELECT * FROM items WHERE id = ?', [newId]);
-  const matches = findMatchesForItem(created);
+  const created = await queryOne('SELECT * FROM items WHERE id = ?', [newId]);
+  const matches = await findMatchesForItem(created);
   const safeItem = sanitizePublicItem(created);
 
   io.emit('item:created', safeItem);
@@ -352,8 +354,8 @@ function canManageItem(req, item) {
   return false;
 }
 
-app.patch('/api/items/:id', strictLimiter, (req, res) => {
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+app.patch('/api/items/:id', strictLimiter, async (req, res) => {
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
   if (!canManageItem(req, item)) {
     return res.status(401).json({ error: 'Only the post owner can edit this item.' });
@@ -368,48 +370,48 @@ app.patch('/api/items/:id', strictLimiter, (req, res) => {
     status = item.status,
   } = req.body;
 
-  execute(
+  await execute(
     `UPDATE items SET title = ?, category = ?, location = ?, description = ?, verification_question = ?, status = ? WHERE id = ?`,
     [title.trim(), category, location.trim(), description.trim(), verification_question.trim(), status, item.id]
   );
 
-  const updated = queryOne('SELECT * FROM items WHERE id = ?', [item.id]);
+  const updated = await queryOne('SELECT * FROM items WHERE id = ?', [item.id]);
   const safeUpdated = sanitizePublicItem(updated);
   io.emit('item:updated', safeUpdated);
   res.json(safeUpdated);
 });
 
-app.patch('/api/items/:id/done', strictLimiter, (req, res) => {
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+app.patch('/api/items/:id/done', strictLimiter, async (req, res) => {
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
   if (!canManageItem(req, item)) {
     return res.status(401).json({ error: 'Only the post owner can mark this item as Done.' });
   }
 
-  execute("UPDATE items SET status = 'done' WHERE id = ?", [item.id]);
-  const updated = queryOne('SELECT * FROM items WHERE id = ?', [item.id]);
+  await execute("UPDATE items SET status = 'done' WHERE id = ?", [item.id]);
+  const updated = await queryOne('SELECT * FROM items WHERE id = ?', [item.id]);
   const safeUpdated = sanitizePublicItem(updated);
   io.emit('item:updated', safeUpdated);
   res.json(safeUpdated);
 });
 
-app.delete('/api/items/:id', strictLimiter, (req, res) => {
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+app.delete('/api/items/:id', strictLimiter, async (req, res) => {
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
   if (!canManageItem(req, item)) {
     return res.status(401).json({ error: 'Only the post owner can delete this item.' });
   }
 
-  execute('DELETE FROM claims WHERE item_id = ?', [item.id]);
-  execute('DELETE FROM items WHERE id = ?', [item.id]);
+  await execute('DELETE FROM claims WHERE item_id = ?', [item.id]);
+  await execute('DELETE FROM items WHERE id = ?', [item.id]);
   io.emit('item:deleted', { id: item.id });
   res.json({ deleted: true });
 });
 
 // ==================== CLAIMS ROUTES ====================
-app.post('/api/items/:id/claims', strictLimiter, (req, res) => {
+app.post('/api/items/:id/claims', strictLimiter, async (req, res) => {
   const { claimant_name, claimant_contact, answer } = req.body;
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
 
   const finalName = claimant_name || (req.user ? `${req.user.name} (${req.user.roll_no})` : '');
@@ -419,44 +421,44 @@ app.post('/api/items/:id/claims', strictLimiter, (req, res) => {
   }
 
   const claimToken = crypto.randomBytes(16).toString('hex');
-  const claimId = execute(
+  const claimId = await execute(
     `INSERT INTO claims (item_id, user_id, claimant_name, claimant_contact, answer, claim_token) VALUES (?, ?, ?, ?, ?, ?)`,
     [item.id, req.user ? req.user.id : null, finalName.trim(), finalContact.trim(), answer.trim(), claimToken]
   );
 
-  const createdClaim = queryOne('SELECT id, item_id, claimant_name, answer, status, created_at FROM claims WHERE id = ?', [claimId]);
+  const createdClaim = await queryOne('SELECT id, item_id, claimant_name, answer, status, created_at FROM claims WHERE id = ?', [claimId]);
   io.emit('claim:created', { itemId: item.id, claim: createdClaim });
   res.status(201).json({ ...createdClaim, claim_token: claimToken });
 });
 
-app.patch('/api/claims/:claimId', strictLimiter, (req, res) => {
+app.patch('/api/claims/:claimId', strictLimiter, async (req, res) => {
   const { status } = req.body;
   if (!['approved', 'rejected', 'pending'].includes(status)) {
     return res.status(400).json({ error: 'Invalid claim status' });
   }
 
-  const claim = queryOne('SELECT * FROM claims WHERE id = ?', [req.params.claimId]);
+  const claim = await queryOne('SELECT * FROM claims WHERE id = ?', [req.params.claimId]);
   if (!claim) return res.status(404).json({ error: 'Claim not found' });
 
-  const item = queryOne('SELECT * FROM items WHERE id = ?', [claim.item_id]);
+  const item = await queryOne('SELECT * FROM items WHERE id = ?', [claim.item_id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
 
   if (!canManageItem(req, item)) {
     return res.status(401).json({ error: 'Only the post owner or Admin can verify claims.' });
   }
 
-  execute('UPDATE claims SET status = ? WHERE id = ?', [status, claim.id]);
+  await execute('UPDATE claims SET status = ? WHERE id = ?', [status, claim.id]);
   if (status === 'approved') {
-    execute("UPDATE items SET status = 'done' WHERE id = ?", [claim.item_id]);
+    await execute("UPDATE items SET status = 'done' WHERE id = ?", [claim.item_id]);
   }
 
-  const updated = queryOne('SELECT id, item_id, claimant_name, answer, status, created_at FROM claims WHERE id = ?', [claim.id]);
+  const updated = await queryOne('SELECT id, item_id, claimant_name, answer, status, created_at FROM claims WHERE id = ?', [claim.id]);
   io.emit('claim:updated', updated);
   res.json(updated);
 });
 
 // ==================== FEEDBACK ROUTES ====================
-app.post('/api/feedback', strictLimiter, (req, res) => {
+app.post('/api/feedback', strictLimiter, async (req, res) => {
   const { sender_name, roll_no, message } = req.body;
   if (!message || !message.trim()) {
     return res.status(400).json({ error: 'Please write your feedback message.' });
@@ -465,34 +467,34 @@ app.post('/api/feedback', strictLimiter, (req, res) => {
   const finalName = sender_name?.trim() || (req.user ? req.user.name : 'Campus Student');
   const finalRoll = roll_no?.trim() || (req.user ? req.user.roll_no : '');
 
-  const fbId = execute(
+  const fbId = await execute(
     `INSERT INTO feedbacks (sender_name, roll_no, message) VALUES (?, ?, ?)`,
     [finalName, finalRoll, message.trim()]
   );
 
-  const created = queryOne('SELECT * FROM feedbacks WHERE id = ?', [fbId]);
+  const created = await queryOne('SELECT * FROM feedbacks WHERE id = ?', [fbId]);
   io.emit('feedback:created', created);
   res.status(201).json({ success: true, message: 'Thank you! Your feedback has been sent to the Admin.' });
 });
 
-app.patch('/api/admin/feedback/:id/read', strictLimiter, (req, res) => {
+app.patch('/api/admin/feedback/:id/read', strictLimiter, async (req, res) => {
   const pin = req.headers['x-admin-pin'];
   if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
 
-  execute('UPDATE feedbacks SET is_read = 1 WHERE id = ?', [req.params.id]);
+  await execute('UPDATE feedbacks SET is_read = 1 WHERE id = ?', [req.params.id]);
   res.json({ updated: true });
 });
 
-app.delete('/api/admin/feedback/:id', strictLimiter, (req, res) => {
+app.delete('/api/admin/feedback/:id', strictLimiter, async (req, res) => {
   const pin = req.headers['x-admin-pin'];
   if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
 
-  execute('DELETE FROM feedbacks WHERE id = ?', [req.params.id]);
+  await execute('DELETE FROM feedbacks WHERE id = ?', [req.params.id]);
   res.json({ deleted: true });
 });
 
 // ==================== ADMIN ROUTES ====================
-app.patch('/api/admin/items/:id', strictLimiter, (req, res) => {
+app.patch('/api/admin/items/:id', strictLimiter, async (req, res) => {
   const pin = req.headers['x-admin-pin'];
   if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
 
@@ -501,30 +503,30 @@ app.patch('/api/admin/items/:id', strictLimiter, (req, res) => {
     return res.status(400).json({ error: 'Invalid status' });
   }
 
-  execute('UPDATE items SET status = ? WHERE id = ?', [status, req.params.id]);
-  const updated = queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
+  await execute('UPDATE items SET status = ? WHERE id = ?', [status, req.params.id]);
+  const updated = await queryOne('SELECT * FROM items WHERE id = ?', [req.params.id]);
   const safeUpdated = sanitizePublicItem(updated);
   io.emit('item:updated', safeUpdated);
   res.json(safeUpdated);
 });
 
-app.delete('/api/admin/items/:id', strictLimiter, (req, res) => {
+app.delete('/api/admin/items/:id', strictLimiter, async (req, res) => {
   const pin = req.headers['x-admin-pin'];
   if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
 
-  execute('DELETE FROM claims WHERE item_id = ?', [req.params.id]);
-  execute('DELETE FROM items WHERE id = ?', [req.params.id]);
+  await execute('DELETE FROM claims WHERE item_id = ?', [req.params.id]);
+  await execute('DELETE FROM items WHERE id = ?', [req.params.id]);
   io.emit('item:deleted', { id: Number(req.params.id) });
   res.json({ deleted: true });
 });
 
-app.get('/api/admin/overview', (req, res) => {
+app.get('/api/admin/overview', async (req, res) => {
   const pin = req.headers['x-admin-pin'];
   if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
 
   const { range = '1y', from, to } = req.query;
-  const allItems = queryAll('SELECT * FROM items ORDER BY id DESC');
-  const claims = queryAll(`
+  const allItems = await queryAll('SELECT * FROM items ORDER BY id DESC');
+  const claims = await queryAll(`
     SELECT c.id, c.item_id, c.claimant_name, c.claimant_contact, c.answer, c.status, c.created_at, i.title AS item_title, i.type AS item_type
     FROM claims c
     JOIN items i ON c.item_id = i.id
@@ -553,11 +555,12 @@ app.get('/api/admin/overview', (req, res) => {
     fromDate = d.toISOString().slice(0, 10);
   }
 
-  const enrichedAll = allItems.map((item) => {
-    const matches = findMatchesForItem(item);
+  const enrichedAll = [];
+  for (const item of allItems) {
+    const matches = await findMatchesForItem(item);
     const topMatch = matches.length > 0 ? matches[0] : null;
     const { embedding, image_data, finder_pin, ...clean } = item;
-    return {
+    enrichedAll.push({
       ...clean,
       bestMatch: topMatch
         ? {
@@ -568,8 +571,8 @@ app.get('/api/admin/overview', (req, res) => {
             isPerfect: topMatch.similarity >= 70,
           }
         : null,
-    };
-  });
+    });
+  }
 
   const todayItems = enrichedAll.filter((i) => i.date_reported === todayStr);
   const todayStats = {
@@ -585,7 +588,7 @@ app.get('/api/admin/overview', (req, res) => {
     return true;
   });
 
-  const feedbacks = queryAll('SELECT * FROM feedbacks ORDER BY id DESC');
+  const feedbacks = await queryAll('SELECT * FROM feedbacks ORDER BY id DESC');
 
   const stats = {
     total: filteredItems.length,
@@ -604,8 +607,12 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 });
 
-initDb().then(() => {
-  server.listen(PORT, () => {
-    console.log(`FindIt backend running on http://localhost:${PORT}`);
+if (require.main === module) {
+  initDb().then(() => {
+    server.listen(PORT, () => {
+      console.log(`FindIt backend running on http://localhost:${PORT}`);
+    });
   });
-});
+}
+
+module.exports = { app, initDb };
