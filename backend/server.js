@@ -455,6 +455,42 @@ app.patch('/api/claims/:claimId', strictLimiter, (req, res) => {
   res.json(updated);
 });
 
+// ==================== FEEDBACK ROUTES ====================
+app.post('/api/feedback', strictLimiter, (req, res) => {
+  const { sender_name, roll_no, message } = req.body;
+  if (!message || !message.trim()) {
+    return res.status(400).json({ error: 'Please write your feedback message.' });
+  }
+
+  const finalName = sender_name?.trim() || (req.user ? req.user.name : 'Campus Student');
+  const finalRoll = roll_no?.trim() || (req.user ? req.user.roll_no : '');
+
+  const fbId = execute(
+    `INSERT INTO feedbacks (sender_name, roll_no, message) VALUES (?, ?, ?)`,
+    [finalName, finalRoll, message.trim()]
+  );
+
+  const created = queryOne('SELECT * FROM feedbacks WHERE id = ?', [fbId]);
+  io.emit('feedback:created', created);
+  res.status(201).json({ success: true, message: 'Thank you! Your feedback has been sent to the Admin.' });
+});
+
+app.patch('/api/admin/feedback/:id/read', strictLimiter, (req, res) => {
+  const pin = req.headers['x-admin-pin'];
+  if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
+
+  execute('UPDATE feedbacks SET is_read = 1 WHERE id = ?', [req.params.id]);
+  res.json({ updated: true });
+});
+
+app.delete('/api/admin/feedback/:id', strictLimiter, (req, res) => {
+  const pin = req.headers['x-admin-pin'];
+  if (pin !== ADMIN_PIN) return res.status(401).json({ error: 'Invalid Admin PIN' });
+
+  execute('DELETE FROM feedbacks WHERE id = ?', [req.params.id]);
+  res.json({ deleted: true });
+});
+
 // ==================== ADMIN ROUTES ====================
 app.patch('/api/admin/items/:id', strictLimiter, (req, res) => {
   const pin = req.headers['x-admin-pin'];
@@ -549,6 +585,8 @@ app.get('/api/admin/overview', (req, res) => {
     return true;
   });
 
+  const feedbacks = queryAll('SELECT * FROM feedbacks ORDER BY id DESC');
+
   const stats = {
     total: filteredItems.length,
     lost: filteredItems.filter((i) => i.type === 'lost').length,
@@ -556,9 +594,10 @@ app.get('/api/admin/overview', (req, res) => {
     resolved: filteredItems.filter((i) => i.status === 'resolved' || i.status === 'done').length,
     perfectMatches: filteredItems.filter((i) => i.bestMatch && i.bestMatch.isPerfect).length,
     pendingClaims: claims.filter((c) => c.status === 'pending').length,
+    unreadFeedback: feedbacks.filter((f) => f.is_read === 0).length,
   };
 
-  res.json({ todayStats, stats, items: filteredItems, claims });
+  res.json({ todayStats, stats, items: filteredItems, claims, feedbacks });
 });
 
 io.on('connection', (socket) => {

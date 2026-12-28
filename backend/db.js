@@ -78,6 +78,17 @@ async function initDb() {
   try { db.run('ALTER TABLE claims ADD COLUMN user_id INTEGER DEFAULT NULL;'); } catch (_) {}
   try { db.run("ALTER TABLE claims ADD COLUMN claim_token TEXT DEFAULT '';"); } catch (_) {}
 
+  db.run(`
+    CREATE TABLE IF NOT EXISTS feedbacks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_name TEXT DEFAULT 'Campus Student',
+      roll_no TEXT DEFAULT '',
+      message TEXT NOT NULL,
+      is_read INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   saveDb();
   return db;
 }

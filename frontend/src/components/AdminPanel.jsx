@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Trash2,
@@ -8,9 +8,11 @@ import {
   Download,
   Sparkles,
   Calendar,
+  Bell,
+  Check,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { api } from '../api';
+import { api, socket } from '../api';
 
 const RANGES = [
   { id: 'today', label: 'Today' },
@@ -30,6 +32,14 @@ export default function AdminPanel({ onRefresh }) {
   const [toDate, setToDate] = useState('');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'lost' | 'found'
   const [matchFilter, setMatchFilter] = useState('all'); // 'all' | 'matched' | 'perfect' | 'unmatched' | 'resolved'
+  const [showFeedbackInbox, setShowFeedbackInbox] = useState(false);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    const onNewFeedback = () => loadOverview();
+    socket.on('feedback:created', onNewFeedback);
+    return () => socket.off('feedback:created', onNewFeedback);
+  }, [unlocked, pin, range, fromDate, toDate]);
 
   async function loadOverview(activePin = pin, nextRange = range, nextFrom = fromDate, nextTo = toDate) {
     setError('');
@@ -162,7 +172,17 @@ export default function AdminPanel({ onRefresh }) {
     );
   }
 
-  const { todayStats, stats, items, claims } = overview;
+  const { todayStats, stats, items, claims, feedbacks = [] } = overview;
+
+  async function handleMarkFeedbackRead(id) {
+    await api.adminMarkFeedbackRead(id, pin);
+    await loadOverview();
+  }
+
+  async function handleDeleteFeedback(id) {
+    await api.adminDeleteFeedback(id, pin);
+    await loadOverview();
+  }
 
   const displayedItems = items.filter((item) => {
     if (typeFilter !== 'all' && item.type !== typeFilter) return false;
@@ -195,6 +215,18 @@ export default function AdminPanel({ onRefresh }) {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            onClick={() => setShowFeedbackInbox((s) => !s)}
+            className="relative inline-flex items-center gap-2 rounded-full bg-white/85 px-4 py-2 text-xs font-bold text-[#1E1917] transition hover:bg-white"
+          >
+            <Bell className="h-4 w-4 text-[#DF5139]" />
+            Feedback ({feedbacks.length})
+            {stats.unreadFeedback > 0 && (
+              <span className="coral-gradient rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
+                {stats.unreadFeedback} New
+              </span>
+            )}
+          </button>
+          <button
             onClick={() => handleDownloadExcel(displayedItems)}
             disabled={displayedItems.length === 0}
             className="coral-gradient inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-50"
@@ -210,6 +242,80 @@ export default function AdminPanel({ onRefresh }) {
           </button>
         </div>
       </div>
+
+      {/* Admin-Only Feedback Notification Inbox */}
+      {showFeedbackInbox && (
+        <div className="glass-card-strong space-y-3 rounded-3xl p-5">
+          <div className="flex items-center justify-between border-b border-white/50 pb-3">
+            <div className="flex items-center gap-2">
+              <Bell className="h-4 w-4 text-[#DF5139]" />
+              <h3 className="text-sm font-bold text-[#1E1917]">
+                Student Feedback Inbox ({feedbacks.length})
+              </h3>
+            </div>
+            <button
+              onClick={() => setShowFeedbackInbox(false)}
+              className="text-xs font-semibold text-[#6B5D57] hover:text-[#1E1917]"
+            >
+              Close
+            </button>
+          </div>
+
+          {feedbacks.length === 0 ? (
+            <p className="py-4 text-center text-xs text-[#6B5D57]">No feedback messages yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {feedbacks.map((fb) => (
+                <div
+                  key={fb.id}
+                  className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
+                    fb.is_read === 0
+                      ? 'border-[#EA6248]/40 bg-white/85'
+                      : 'border-white/50 bg-white/55'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-[#1E1917]">{fb.sender_name}</span>
+                      {fb.roll_no && (
+                        <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-[#1E1917]">
+                          {fb.roll_no}
+                        </span>
+                      )}
+                      {fb.is_read === 0 && (
+                        <span className="coral-gradient rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
+                          NEW
+                        </span>
+                      )}
+                      <span className="text-[11px] text-[#6B5D57]">{fb.created_at}</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#1E1917]">{fb.message}</p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {fb.is_read === 0 && (
+                      <button
+                        onClick={() => handleMarkFeedbackRead(fb.id)}
+                        title="Mark as Read"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                      >
+                        <Check className="h-3 w-3" /> Read
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDeleteFeedback(fb.id)}
+                      title="Delete Feedback"
+                      className="rounded-full bg-rose-100 p-1.5 text-rose-700 hover:bg-rose-200"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Today's Live Snapshot */}
       <div className="grid gap-4 sm:grid-cols-3">

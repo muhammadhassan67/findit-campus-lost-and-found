@@ -82,6 +82,20 @@ export const api = {
       body: JSON.stringify({ status, finder_pin: finderPin }),
     }),
 
+  // Feedback
+  submitFeedback: (payload) =>
+    request('/api/feedback', { method: 'POST', body: JSON.stringify(payload) }),
+  adminMarkFeedbackRead: (id, pin) =>
+    request(`/api/admin/feedback/${id}/read`, {
+      method: 'PATCH',
+      headers: { 'x-admin-pin': pin },
+    }),
+  adminDeleteFeedback: (id, pin) =>
+    request(`/api/admin/feedback/${id}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-pin': pin },
+    }),
+
   // Admin
   adminOverview: (pin, params = {}) => {
     const qs = new URLSearchParams(params).toString();

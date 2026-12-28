@@ -22,6 +22,7 @@ import CampusHeatmap from './components/CampusHeatmap';
 import TiltCard from './components/TiltCard';
 import AuthModal from './components/AuthModal';
 import ProfileView from './components/ProfileView';
+import FeedbackModal from './components/FeedbackModal';
 import { api, socket } from './api';
 import { preloadClipModels } from './utils/clip';
 
@@ -31,6 +32,7 @@ export default function App() {
   const [view, setView] = useState('feed'); // 'feed' | 'map' | 'profile' | 'post-lost' | 'post-found' | 'admin'
   const [user, setUser] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState('all');
@@ -126,6 +128,7 @@ export default function App() {
         setView={setView}
         user={user}
         onOpenAuth={() => setShowAuthModal(true)}
+        onOpenFeedback={() => setShowFeedbackModal(true)}
         alertsCount={alertsCount}
         onOpenLost={() => openProtectedView('post-lost')}
         onOpenFound={() => openProtectedView('post-found')}
@@ -559,6 +562,12 @@ export default function App() {
           <AuthModal
             onClose={() => setShowAuthModal(false)}
             onAuthSuccess={(u) => setUser(u)}
+          />
+        )}
+        {showFeedbackModal && (
+          <FeedbackModal
+            user={user}
+            onClose={() => setShowFeedbackModal(false)}
           />
         )}
       </AnimatePresence>

@@ -14,6 +14,7 @@ import {
   Flame,
   User,
   LogIn,
+  MessageSquareHeart,
 } from 'lucide-react';
 
 export default function Navbar({
@@ -21,6 +22,7 @@ export default function Navbar({
   setView,
   user,
   onOpenAuth,
+  onOpenFeedback,
   alertsCount,
   onOpenLost,
   onOpenFound,
@@ -37,6 +39,7 @@ export default function Navbar({
     { id: 'profile', label: 'My Profile', icon: User, onClick: () => (user ? setView('profile') : onOpenAuth()) },
     { id: 'post-lost', label: 'Report Lost', icon: AlertCircle, onClick: onOpenLost },
     { id: 'post-found', label: 'Report Found', icon: CheckCircle2, onClick: onOpenFound },
+    { id: 'feedback', label: 'Send Feedback', icon: MessageSquareHeart, onClick: onOpenFeedback },
     { id: 'admin', label: 'Admin Panel', icon: ShieldCheck, onClick: () => setView('admin'), badge: alertsCount },
   ];
 
